@@ -21,7 +21,8 @@ export function noise(x, y) {
 export const fbm = (x, y, o = 4) => { let a = .5, s = 0; for (let i = 0; i < o; i++) { s += a * noise(x, y); x = x * 2.03 + 17; y = y * 2.03 + 9; a *= .5; } return s; };
 
 // ---------- renderer ----------
-export const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+let made; try { made = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' }); } catch (e) { document.getElementById('no3d').hidden = false; throw e; }
+export const renderer = made;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -42,6 +43,15 @@ export function setFov(h) {
 export function autoQuality(dt) {
   slow = dt > .034 ? slow + dt : Math.max(0, slow - dt * .5);
   if (slow > 2.5 && ratio > .8) { ratio = Math.max(.8, ratio - .25); slow = 0; resize(); }
+}
+
+// ---------- camera shake ----------
+let trauma = 0; const calm = matchMedia('(prefers-reduced-motion:reduce)').matches ? .25 : 1;
+export const shake = a => { trauma = Math.min(1, trauma + a * calm); };
+export function draw(scene, dt) { // renders with the shake added, then puts the camera back
+  if (trauma <= 0) return renderer.render(scene, camera);
+  trauma = Math.max(0, trauma - dt * 1.9); const k = trauma * trauma, t = performance.now() / 1000, w = f => Math.sin(t * f) * .6 + Math.sin(t * f * 1.7 + 2) * .4, p = camera.position.clone(), q = camera.quaternion.clone();
+  camera.translateX(w(61) * k * .32); camera.translateY(w(73) * k * .28); camera.rotateZ(w(53) * k * .07); camera.rotateX(w(67) * k * .035); renderer.render(scene, camera); camera.position.copy(p); camera.quaternion.copy(q);
 }
 
 // ---------- sky ----------
@@ -165,6 +175,9 @@ export class Rig {
   }
   set(name, parentW, worldQ) { this.w[name].copy(worldQ); this.b[name].quaternion.copy(tq2.copy(parentW).invert().multiply(worldQ)); }
   apply(p) {
+    // a broken number must never make a character vanish: fall back to the last good pose
+    let sum = p.off.x + p.off.y + p.off.z + p.hips.x + p.hips.w + p.chest.x + p.chest.w + p.head.x + p.head.w; for (const k of KEYS) sum += p[k].x + p[k].y + p[k].z;
+    if (!Number.isFinite(sum)) { if (this.good) copyPose(this.good, p); else return; } else this.good = copyPose(p, this.good || newPose());
     const { w, rw, rl, b } = this;
     b.Hips.position.copy(tv.copy(p.off).multiplyScalar(this.scale).add(this.hip0).applyMatrix4(this.hpInv));
     this.set('Hips', this.hpq, Q().copy(p.hips).multiply(rw.Hips));
@@ -237,6 +250,13 @@ export function mimic(p, live, amt = 1, tilt = .8) {
 
 // ---------- sound ----------
 let ac, master, noiseBuf, beatT = 0, beatN = 0, music = null, wind;
+const STYLES = {
+  drive: { kick: [0, 4, 8, 12], snare: [4, 12], hat: [2, 6, 10, 14], open: [], perc: [], shake: [1, 3, 5, 7, 9, 11, 13, 15], bass: [0, 3, 6, 10, 12], chord: [2, 8], voice: [1, 1.26, 1.5], lead: [0, 0, 1, 0, 0, 1.5, 0, 0, 1.26, 0, 0, 1.5, 0, 0, 2, 0], wave: 'sine' },
+  afro: { kick: [0, 6, 8, 14], snare: [3, 6, 11, 14], hat: [0, 2, 4, 8, 10, 12], open: [7], perc: [5, 9, 13], shake: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], bass: [0, 3, 7, 8, 11], chord: [4, 10], voice: [1, 1.2, 1.5, 1.8], lead: [1.5, 0, 0, 1.2, 0, 1, 0, 0, 1.8, 0, 1.5, 0, 0, 0, 0, 0, 0, 0], wave: 'triangle' },
+  highlife: { kick: [0, 8], snare: [4, 12], hat: [2, 6, 10, 14], open: [15], perc: [0, 3, 6, 10, 12], shake: [0, 2, 4, 6, 8, 10, 12, 14], bass: [0, 4, 6, 8, 12, 14], chord: [2, 6, 10, 14], voice: [1, 1.26, 1.5], lead: [2, 0, 1.5, 1.68, 0, 1.5, 1.26, 0, 1.5, 0, 1.26, 1, 0, 1.12, 1.26, 0], wave: 'triangle' },
+  house: { kick: [0, 4, 8, 12], snare: [4, 12], hat: [1, 3, 5, 7, 9, 11, 13, 15], open: [2, 6, 10, 14], perc: [7, 15], shake: [], bass: [2, 3, 6, 7, 10, 11, 14], chord: [0, 3, 6, 10, 13], voice: [1, 1.2, 1.5, 2], lead: [0, 0, 0, 0, 2, 0, 1.8, 0, 1.5, 0, 0, 1.2, 0, 0, 1.5, 0], wave: 'square' },
+  calm: { kick: [0], snare: [], hat: [], open: [], perc: [8], shake: [4, 12], bass: [0, 8], chord: [0], voice: [1, 1.26, 1.5, 1.89], lead: [0, 0, 1.5, 0, 0, 0, 1.26, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1.89, 0, 0, 0], wave: 'sine' }
+};
 export const sound = {
   on: true,
   start() {
@@ -258,23 +278,28 @@ export const sound = {
   bad() { this.tone(200, .35, 'sawtooth', .2, 70); this.noise(.3, 400, .4); },
   hop() { this.tone(280, .22, 'sine', .3, 620); },
   hit(p = 1) { this.tone(420, .09, 'triangle', .5, 140); this.noise(.06, 1800, .5 * p); },
+  punch(p = 1) { this.tone(150, .16, 'sine', .7 * p, 45); this.noise(.07, 900, .6 * p); this.noise(.04, 2600, .3 * p); },
+  slice() { this.noise(.09, 4200, .4, 0, 'highpass'); this.tone(900, .1, 'sine', .14, 1700); this.noise(.12, 700, .35, .04); },
+  boom() { this.tone(90, .7, 'sine', .9, 28); this.noise(.6, 300, .9, 0, 'lowpass'); },
+  bell(n = 1) { for (let i = 0; i < n; i++) { this.tone(1180, .9, 'sine', .3, 1175, i * .28); this.tone(2790, .5, 'sine', .12, 2780, i * .28); } },
   crowd(v = .3) { this.noise(1.6, 900, v); this.noise(1.1, 1600, v * .6, .1); },
   wind(v) {
     if (!ac) return; if (!wind) { const n = ac.createBufferSource(), b = ac.createBiquadFilter(); wind = ac.createGain(); wind.gain.value = 0; n.buffer = noiseBuf; n.loop = true; b.type = 'lowpass'; b.frequency.value = 700; n.connect(b).connect(wind).connect(master); n.start(); }
     wind.gain.setTargetAtTime(this.on ? v : 0, ac.currentTime, .15);
   },
-  play(m) { music = m; beatN = 0; beatT = ac ? ac.currentTime + .1 : 0; },
-  stop() { music = null; this.wind(0); try { speechSynthesis.cancel(); } catch (e) { } },
-  tick() { // light drum-and-bass loop, scheduled just ahead
-    if (!ac || !music) return; if (beatT < ac.currentTime - .5) beatT = ac.currentTime;
-    while (beatT < ac.currentTime + .15) {
-      const w = beatT - ac.currentTime, s = beatN % 16, r = music.bass[Math.floor(beatN / 16) % music.bass.length];
-      if (s % 4 === 0) this.tone(130, .18, 'sine', .5, 42, w); if (s % 8 === 4) this.noise(.13, 1900, .22, w); if (s % 2) this.noise(.035, 8000, .09, w, 'highpass');
-      if ([0, 3, 6, 10, 12].includes(s)) this.tone(r, .16, 'triangle', .22, r, w); if ([2, 5, 8, 11, 14].includes(s)) this.tone(r * [4, 6, 5, 8][(beatN >> 1) % 4], .12, 'sine', .07, r * 4, w);
+  play(m) { music = m; beatN = 0; beatT = m.clock ? 0 : ac ? ac.currentTime + .1 : 0; },
+  stop() { music = null; this.wind(0); try { window.RubixApp?.hush?.(); speechSynthesis.cancel(); } catch (e) { } },
+  tick() { // plays the beat, scheduled just ahead. Styles are original patterns.
+    if (!ac || !music) return; const clk = music.clock ? music.clock() : ac.currentTime; if (!music.clock && beatT < clk - .5) beatT = clk;
+    while (beatT < clk + .15) {
+      const w = Math.max(0, beatT - clk), s = beatN % 16, bar = Math.floor(beatN / 16), r = music.bass[bar % music.bass.length], st = STYLES[music.style] || STYLES.drive, hit = k => st[k].includes(s), vol = music.vol || 1;
+      if (hit('kick')) this.tone(135, .2, 'sine', .55 * vol, 42, w); if (hit('snare')) { this.noise(.14, 1900, .26 * vol, w); this.tone(210, .07, 'triangle', .14 * vol, 130, w); } if (hit('hat')) this.noise(.035, 8500, .1 * vol, w, 'highpass'); if (hit('open')) this.noise(.16, 7000, .08 * vol, w, 'highpass'); if (hit('perc')) this.tone(620, .06, 'triangle', .16 * vol, 480, w); if (hit('shake')) this.noise(.05, 5200, .07 * vol, w);
+      if (hit('bass')) this.tone(r, .2, 'triangle', .3 * vol, r, w); if (hit('chord')) for (const k of st.voice) this.tone(r * 4 * k, .17, 'sawtooth', .035 * vol, r * 4 * k, w);
+      const l = st.lead[(beatN + (bar % 2) * 5) % st.lead.length]; if (l && bar % 4 !== 3) this.tone(r * 4 * l, .16, st.wave, .085 * vol, r * 4 * l, w);
       beatT += 60 / music.bpm / 4; beatN++;
     }
   },
-  say(t) { if (!this.on) return; try { const u = new SpeechSynthesisUtterance(t); u.lang = 'en-GB'; u.rate = 1.05; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (e) { } }
+  say(t) { if (!this.on) return; if (window.RubixApp?.say) return window.RubixApp.say(t); try { const u = new SpeechSynthesisUtterance(t); u.lang = 'en-GB'; u.rate = 1.05; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (e) { } }
 };
 
 // ---------- palm trees (shared by tennis and running) ----------

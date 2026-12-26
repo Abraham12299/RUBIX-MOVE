@@ -2,11 +2,12 @@
 // Everything runs on this device. No picture is ever sent anywhere.
 import * as THREE from 'three';
 import { clamp, lerp } from './engine.js';
+import { PunchReader } from './punch.js';
 
-export const input = { steer: 0, crouch: 0, armsUp: false, pace: 0, steps: 0, punches: 0, live: null, jump: 0, swing: null, tap: 0, cam: false };
+export const input = { steer: 0, crouch: 0, armsUp: false, pace: 0, steps: 0, punches: 0, punch: null, hop: 0, guard: false, hands: null, shift: 0, near: 1, stick: { x: 0, y: 0 }, ptr: null, side: 1, live: null, jump: 0, swing: null, tap: 0, cam: false };
 const keys = {}, touch = { steer: 0, crouch: 0, swipeT: 0 };
-export const cam = { on: false, seen: false, ready: false, legs: false, hint: '' };
-let pose, video, busy = false, last = 0, base = null, hold = 0, raw = null, stepSide = 0, stepT = [], jumpAt = 0, swingAt = 0, prevW = {}, bent = {}, bob = 0, overAt = { l: 0, r: 0 }, bodyVy = 0, prevY = 0, lastT = 0, seenAt = 0, view;
+export const cam = { lock: false, on: false, seen: false, ready: false, legs: false, hint: '' };
+let pose, video, busy = false, last = 0, base = null, hold = 0, raw = null, stepSide = 0, stepT = [], jumpAt = 0, swingAt = 0, prevW = {}, punchR = new PunchReader(), hopAt = 0, bob = 0, overAt = { l: 0, r: 0 }, bodyVy = 0, prevY = 0, lastT = 0, seenAt = 0, view;
 
 export async function startCamera(videoEl, viewCanvas) {
   video = videoEl; view = viewCanvas;
@@ -23,7 +24,7 @@ export async function startCamera(videoEl, viewCanvas) {
   cam.on = input.cam = true; recalibrate();
 }
 export function stopCamera() { video?.srcObject?.getTracks().forEach(t => t.stop()); if (video) video.srcObject = null; cam.on = cam.ready = cam.seen = input.cam = false; input.live = null; raw = null; }
-export function recalibrate() { base = null; hold = 0; cam.ready = false; stepT = []; }
+export function recalibrate() { base = null; hold = 0; cam.ready = false; stepT = []; punchR.reset(); input.shift = 0; input.near = 1; }
 export function pump(now) { // call every frame; samples about 18 times a second
   if (!cam.on || busy || now - last < 52 || video.readyState < 2) return;
   busy = true; last = now; pose.send({ image: video }).catch(() => { }).finally(() => busy = false);
@@ -52,9 +53,14 @@ export function onPose(r) {
   const dy = (sh.y - base.y) / base.T, hdy = hipsOK ? (hp.y - base.hy) / base.T : dy;
   bodyVy = lerp(bodyVy, (sh.y - prevY) / base.T / dt, .7); prevY = sh.y;
   const cr = clamp((Math.min(dy, hipsOK ? hdy + .25 : dy) - .12) / .42);
-  if (cam.ready && Math.abs(dy) < .1) { base.y = lerp(base.y, sh.y, .02); base.hy = lerp(base.hy, hp.y, .02); base.x = lerp(base.x, sh.x, .004); base.T = lerp(base.T, T, .004); }
+  if (cam.ready && Math.abs(dy) < .1) { base.y = lerp(base.y, sh.y, .02); base.hy = lerp(base.hy, hp.y, .02); if (!cam.lock) { base.x = lerp(base.x, sh.x, .004); base.T = lerp(base.T, T, .004); } }
+  input.shift = lerp(input.shift, shift, .5); input.near = lerp(input.near, clamp(T / base.T, .6, 1.8), .25);
+  if (cam.ready && dy < -.055 && bodyVy < -.18 && now - hopAt > .3) { hopAt = now; input.hop = now; }
   if (cam.ready && dy < -.13 && hdy < -.07 && bodyVy < -.25 && now - jumpAt > .7) { jumpAt = now; input.jump = now; }
   // arms
+  if (cam.ready) { const p = punchR.update(L, asp, base.T, now); if (p) { input.punch = { ...p, t: now }; input.punches++; } }
+  input.hands = { l: { x: (sh.x - P(15).x) / base.T, y: (sh.y - P(15).y) / base.T, v: P(15).v }, r: { x: (sh.x - P(16).x) / base.T, y: (sh.y - P(16).y) / base.T, v: P(16).v } };
+  input.guard = ['l', 'r'].every(s => { const h = input.hands[s]; return h.y > -.4 && h.y < .75 && Math.abs(h.x) < .55; });
   const nose = P(0), W = { l: P(15), r: P(16) }; raw = { steer: Math.abs(st) < .12 ? 0 : st, crouch: cr, armsUp: W.l.y < nose.y - .08 * T && W.r.y < nose.y - .08 * T && Math.min(W.l.v, W.r.v) > .35 };
   for (const s of ['l', 'r']) {
     const w = W[s], q = prevW[s]; if (w.v < .3) { prevW[s] = null; continue; } if (w.y < nose.y - .1 * base.T) overAt[s] = now;
@@ -71,7 +77,6 @@ export function onPose(r) {
     const o = input.live ||= { lua: new THREE.Vector3(1, -1, 0), lfa: new THREE.Vector3(0, -1, 0), rua: new THREE.Vector3(-1, -1, 0), rfa: new THREE.Vector3(0, -1, 0), chest: new THREE.Quaternion(), vis: {} };
     D(o, w, 11, 13, 'lua'); D(o, w, 13, 15, 'lfa'); D(o, w, 12, 14, 'rua'); D(o, w, 14, 16, 'rfa');
     o.vis = { lua: L[13].visibility, lfa: L[15].visibility, rua: L[14].visibility, rfa: L[16].visibility };
-    for (const [s, a, b] of [['l', 'lua', 'lfa'], ['r', 'rua', 'rfa']]) { const c = o[a].dot(o[b]); if (c < .1) bent[s] = 1; else if (c > .62 && bent[s]) { bent[s] = 0; if (cam.ready) input.punches++; } }
     if (hipsOK) { const u = new THREE.Vector3((w[11].x + w[12].x - w[23].x - w[24].x) / 2, (w[23].y + w[24].y - w[11].y - w[12].y) / 2, -(w[11].z + w[12].z - w[23].z - w[24].z) * .2).normalize(); o.chest.slerp(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), u), .5); }
   }
 }
@@ -83,18 +88,25 @@ function draw(L) {
 
 // ---------- keyboard and touch ----------
 const now = () => performance.now() / 1000;
+const tapStep = () => { if (!input.cam) { stepT.push(now()); input.steps++; } };
+const hitWith = (hand, type) => { input.punch = { hand, type, power: .7, t: now() }; input.punches++; };
 addEventListener('keydown', e => {
-  if (e.repeat) return; const k = e.code; keys[k] = 1;
-  if (document.body.dataset.play) { if (k === 'ArrowUp' || k === 'KeyW') input.jump = now(); if (k === 'Space') { input.tap = now(); input.swing = { t: now(), over: !!(keys.ArrowUp || keys.KeyW), dir: 0, power: .7 }; } if (/Arrow|Space/.test(k)) e.preventDefault(); }
+  if (e.repeat) return; const k = e.code; keys[k] = 1; if (!document.body.dataset.play) return;
+  if (k === 'ArrowUp' || k === 'KeyW') input.jump = input.hop = now();
+  if (k === 'KeyF' || k === 'KeyJ') { input.side = k === 'KeyF' ? -1 : 1; hitWith(k === 'KeyF' ? 'l' : 'r', keys.ShiftLeft ? 'upper' : 'jab'); }
+  if (k === 'KeyG' || k === 'KeyH') hitWith(k === 'KeyG' ? 'l' : 'r', 'hook');
+  if (k === 'Space') { input.tap = now(); tapStep(); input.swing = { t: now(), over: true, dir: 0, power: .7 }; }
+  if (/Arrow|Space/.test(k)) e.preventDefault();
 });
 addEventListener('keyup', e => keys[e.code] = 0); addEventListener('blur', () => { for (const k in keys) keys[k] = 0; });
 export function bindTouch(el) {
-  let s = null; el.addEventListener('pointerdown', e => { s = { x: e.clientX, y: e.clientY, t: now(), done: false }; el.setPointerCapture?.(e.pointerId); });
+  let s = null; const pos = e => ({ x: e.clientX / innerWidth * 2 - 1, y: 1 - e.clientY / innerHeight * 2, t: now() });
+  el.addEventListener('pointerdown', e => { s = { id: e.pointerId, x: e.clientX, y: e.clientY, t: now(), done: false }; input.ptr = pos(e); el.setPointerCapture?.(e.pointerId); });
   el.addEventListener('pointermove', e => {
-    if (!s) return; const dx = e.clientX - s.x, dy = e.clientY - s.y; if (Math.abs(dx) > 14) touch.steer = clamp(dx / 80, -1, 1);
-    if (!s.done && Math.abs(dy) > 45 && Math.abs(dy) > Math.abs(dx)) { s.done = true; if (dy < 0) { input.jump = now(); input.swing = { t: now(), over: false, dir: 0, power: .8 }; } else { touch.swipeT = now(); input.swing = { t: now(), over: true, dir: 0, power: .9 }; } }
+    if (!s || e.pointerId !== s.id) return; const dx = e.clientX - s.x, dy = e.clientY - s.y; input.ptr = pos(e); if (Math.abs(dx) > 14) touch.steer = clamp(dx / 80, -1, 1); if (Math.hypot(dx, dy) > 14) input.stick = { x: clamp(dx / 70, -1, 1), y: clamp(-dy / 70, -1, 1) };
+    if (!s.done && Math.abs(dy) > 45 && Math.abs(dy) > Math.abs(dx)) { s.done = true; if (dy < 0) { input.jump = input.hop = now(); hitWith(input.side < 0 ? 'l' : 'r', 'upper'); } else touch.swipeT = now(); }
   });
-  const end = () => { if (!s) return; if (!s.done && now() - s.t < .35) { input.tap = now(); input.swing = { t: now(), over: false, dir: Math.sign(touch.steer), power: .6 }; } s = null; setTimeout(() => touch.steer = s ? touch.steer : 0, 120); };
+  const end = e => { if (!s || e.pointerId !== s.id) return; const dx = e.clientX - s.x; if (!s.done && now() - s.t < .35 && e.type === 'pointerup') { input.side = e.clientX < innerWidth / 2 ? -1 : 1; if (Math.abs(dx) < 20) { input.tap = now(); tapStep(); hitWith(input.side < 0 ? 'l' : 'r', 'jab'); } input.swing = { t: now(), over: true, dir: Math.abs(dx) > 20 ? Math.sign(dx) : 0, power: .7 }; } s = null; input.ptr = null; input.stick = { x: 0, y: 0 }; setTimeout(() => { if (!s) touch.steer = 0; }, 120); };
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
 }
 export function readInput(dt) {
@@ -102,4 +114,5 @@ export function readInput(dt) {
   input.steer = lerp(input.steer, manual || raw?.steer || 0, k); input.crouch = lerp(input.crouch, Math.max(kc, raw?.crouch || 0), k); input.armsUp = !!(raw?.armsUp || keys.ShiftLeft);
   stepT = stepT.filter(s => t - s < 2); input.pace = lerp(input.pace, clamp(stepT.length / 2 / 2.4, 0, 1.3), 1 - Math.exp(-3 * dt)); return input;
 }
-export const fresh = (k, age = .25) => { const v = input[k], t = v?.t ?? v; if (t && now() - t < age) { input[k] = k === 'swing' ? null : 0; return v; } if (t) input[k] = k === 'swing' ? null : 0; return null; };
+export const move = () => ({ x: ((keys.ArrowRight || keys.KeyD ? 1 : 0) - (keys.ArrowLeft || keys.KeyA ? 1 : 0)) || input.stick.x, y: ((keys.ArrowUp || keys.KeyW ? 1 : 0) - (keys.ArrowDown || keys.KeyS ? 1 : 0)) || input.stick.y });
+export const fresh = (k, age = .25) => { const v = input[k], t = v?.t ?? v; if (t && now() - t < age) { input[k] = v.t ? null : 0; return v; } if (t) input[k] = v.t ? null : 0; return null; };

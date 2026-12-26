@@ -1,14 +1,20 @@
-// Game 1: snowboard. Lean to steer, crouch to go faster, jump over logs, arms up in the air to spin.
+// Snowboard. Free ride: endless, three lives. Race: the same course every time, against RUBIX Bot and your ghost.
 import * as THREE from 'three';
 import * as E from './engine.js';
 import { fresh } from './tracker.js';
+import * as G from './ghost.js';
 const { V, clamp, lerp, damp, rand, pick, noise, fbm, mat, mesh, euler } = E;
 
 const HALF = 9.5;                                   // half width of the piste
 const cx = d => Math.sin(d * .0115) * 16 + Math.sin(d * .0043 + 1) * 24 - 20.2;
 const height = (x, d) => { const u = Math.abs(x - cx(d)), b = Math.max(0, u - HALF - 1.5); return -d * .17 + Math.sin(d * .035) * 1.1 + fbm(x * .07, d * .07, 3) * 1.6 + fbm(x * .3, d * .22, 2) * .3 + Math.pow(b, 1.35) * .17 * (0.6 + noise(x * .05, d * .03)) + fbm(x * .5, d * .5, 2) * .12 * Math.min(1, b * .3 + .3); };
 
-export function snowGame({ hud, end }) {
+// metres of piste for each race length, and the times that earn a medal
+export const RACE = { 90: { m: 1290, gold: 84, silver: 92, bronze: 102 }, 180: { m: 2750, gold: 166, silver: 182, bronze: 202 }, 300: { m: 4850, gold: 274, silver: 300, bronze: 334 } };
+export const clock = t => Math.floor(t / 60) + ':' + (t % 60 < 10 ? '0' : '') + (t % 60).toFixed(1);
+const seeded = a => () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+export function snowGame({ hud, end, race = 0, ghost: wantGhost = true, bot: wantBot = true, level = 1, rival = null, name = 'You', cam: useCam }) {
+  const course = race ? RACE[race] : null, rnd = race ? seeded(4000 + race) : Math.random, sr = (a, b) => a + rnd() * (b - a), sp = a => a[Math.floor(rnd() * a.length)];
   const scene = new THREE.Scene(), sunDir = V(-.62, .36, -.5);
   scene.fog = new THREE.Fog('#cfe0ee', 60, 330);
   E.makeSky(scene, { top: '#1f62b8', mid: '#7fb4e4', low: '#dcebf5', sunDir, sunColor: '#fff0d2', clouds: .55 }); scene.environmentIntensity = .5;
@@ -75,58 +81,84 @@ export function snowGame({ hud, end }) {
   const pool = {}, items = []; let nextD = 45;
   function put(type, d, u, y = 0, s = 1) { const o = (pool[type] ||= []).pop() || make[type](), x = cx(d) + u; o.visible = true; o.position.set(x, height(x, d) + y, -d); o.scale.setScalar(s); o.rotation.set(0, 0, 0); if (type !== 'star') { const e = 1; o.rotation.x = -Math.atan((height(x, d) - height(x, d + e)) / e); o.rotation.y = type === 'rock' ? rand(6) : Math.atan(-(cx(d + 1) - cx(d - 1)) / 2); } scene.add(o); items.push({ type, d, u, o, s, y }); }
   function spawn() {
-    const d = nextD, k = Math.random(), hard = clamp(d / 1600); let gap = lerp(26, 18, hard);
-    if (k < .3) { const a = rand(-6, 6), b = rand(-2, 2); for (let i = 0; i < 6; i++) put('star', d + i * 3, clamp(a + b * Math.sin(i * .6) * 1.5, -8, 8), .95); gap = 26; }
-    else if (k < .55) { const u = rand(-7, 7); put('rock', d, u, .25, rand(1, 1.6)); if (Math.random() < .35 + hard * .4) put('rock', d + 3, u > 0 ? u - rand(6, 9) : u + rand(6, 9), .25, rand(.9, 1.5)); }
-    else if (k < .7) { put('log', d, rand(-4, 4)); put('star', d, 0, 2.1); }
-    else if (k < .85) { const u = rand(-3, 3); put('gate', d, u); for (let i = 1; i < 4; i++) put('star', d + i * 2.5, u, .7); }
-    else { const u = rand(-5, 5); put('ramp', d, u); for (let i = 0; i < 5; i++) put('star', d + 6 + i * 3, u, 2.6 + Math.sin(i / 4 * 3.14) * 1.4); gap = 34; }
+    const d = nextD; if (course && d > course.m - 30) { nextD = 1e9; return; } const k = rnd(), hard = clamp(d / 1600); let gap = lerp(26, 18, hard);
+    if (k < .3) { const a = sr(-6, 6), b = sr(-2, 2); for (let i = 0; i < 6; i++) put('star', d + i * 3, clamp(a + b * Math.sin(i * .6) * 1.5, -8, 8), .95); gap = 26; }
+    else if (k < .55) { const u = sr(-7, 7); put('rock', d, u, .25, sr(1, 1.6)); if (rnd() < .35 + hard * .4) put('rock', d + 3, u > 0 ? u - sr(6, 9) : u + sr(6, 9), .25, sr(.9, 1.5)); }
+    else if (k < .7) { put('log', d, sr(-4, 4)); put('star', d, 0, 2.1); }
+    else if (k < .85) { const u = sr(-3, 3); put('gate', d, u); for (let i = 1; i < 4; i++) put('star', d + i * 2.5, u, .7); }
+    else { const u = sr(-5, 5); put('ramp', d, u); for (let i = 0; i < 5; i++) put('star', d + 6 + i * 3, u, 2.6 + Math.sin(i / 4 * 3.14) * 1.4); gap = 34; }
     nextD += gap;
   }
 
   // ---- rider and board ----
-  const rig = E.hero(), rider = new THREE.Group(), body = new THREE.Group(); scene.add(rider); rider.add(body); body.add(rig.root); rig.root.rotation.y = Math.PI / 2; rig.grip(['Left', 'Right'], .35); E.jacket(rig, '#ff6a2b', { waist: .595 });
   const art = E.canvasTex(256, 1024, (g, w, h) => { const r = g.createLinearGradient(0, 0, 0, h); r.addColorStop(0, '#ff5a36'); r.addColorStop(.5, '#ffd21f'); r.addColorStop(1, '#14b8b0'); g.fillStyle = r; g.fillRect(0, 0, w, h); g.fillStyle = '#15181c'; g.save(); g.translate(w / 2, h / 2); g.rotate(-Math.PI / 2); g.font = '900 190px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('RUBIX', 0, 8); g.restore(); });
-  { const g = new THREE.BoxGeometry(.29, .028, 1.62, 16, 1, 64), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const z = p.getZ(i) / .81, a = Math.abs(z), tip = a > .8 ? Math.sqrt(Math.max(0, 1 - ((a - .8) / .2) ** 2)) : 1; p.setX(i, p.getX(i) * tip * (1 - .14 * (1 - a * a))); p.setY(i, p.getY(i) + .028 + Math.pow(Math.max(0, a - .66) / .34, 2) * .15); } g.computeVertexNormals(); const b = mesh(g, new THREE.MeshPhysicalMaterial({ map: art, roughness: .25, clearcoat: 1 })); body.add(b); for (const z of [-.27, .27]) { const s = mesh(new THREE.TorusGeometry(.085, .022, 12, 32, Math.PI), dark, 0, .1, z); s.rotation.y = 0; body.add(s, mesh(new THREE.CylinderGeometry(.13, .14, .02, 32), dark, 0, .055, z)); } }
+  const boardG = new THREE.BoxGeometry(.29, .028, 1.62, 16, 1, 64); { const p = boardG.attributes.position; for (let i = 0; i < p.count; i++) { const z = p.getZ(i) / .81, a = Math.abs(z), tip = a > .8 ? Math.sqrt(Math.max(0, 1 - ((a - .8) / .2) ** 2)) : 1; p.setX(i, p.getX(i) * tip * (1 - .14 * (1 - a * a))); p.setY(i, p.getY(i) + .028 + Math.pow(Math.max(0, a - .66) / .34, 2) * .15); } boardG.computeVertexNormals(); }
+  const glass = c => new THREE.MeshPhysicalMaterial({ color: c, emissive: c, emissiveIntensity: .35, transparent: true, opacity: .42, roughness: .2, depthWrite: true });
+  function makeRider(rig, { jacket, board = art, see } = {}) {
+    const group = new THREE.Group(), body = new THREE.Group(); scene.add(group); group.add(body); body.add(rig.root); rig.root.rotation.y = Math.PI / 2; rig.grip(['Left', 'Right'], .35); if (jacket) E.jacket(rig, jacket, { waist: .595 }); const gm = see && glass(see), dk = gm || dark;
+    body.add(mesh(boardG, gm || new THREE.MeshPhysicalMaterial(board.isTexture ? { map: board, roughness: .25, clearcoat: 1 } : { color: board, roughness: .25, clearcoat: 1 }))); for (const z of [-.27, .27]) body.add(mesh(new THREE.TorusGeometry(.085, .022, 12, 32, Math.PI), dk, 0, .1, z), mesh(new THREE.CylinderGeometry(.13, .14, .02, 32), dk, 0, .055, z));
+    if (gm) group.traverse(n => { if (n.isMesh) { n.material = gm; n.castShadow = false; n.receiveShadow = false; } }); return { rig, group, body, pose: E.newPose() };
+  }
+  // Put a rider on the slope and bend the body: r, distance, side, height above snow, and how they are moving
+  function placeRider(r, { d, u, air, lean, cr, spin = 0, vu = 0, v = 12, tumble = 0, live = null, t = 0 }) {
+    const x = cx(d) + u, slope = Math.atan(height(x, d) - height(x, d + 1)), tang = Math.atan((cx(d + .5) - cx(d - .5)) + vu / Math.max(5, v) * 1.2), up = air > .12, pose = r.pose; r.group.position.set(x, height(x, d) + air, -d); r.group.rotation.set(0, 0, 0); r.group.rotateY(-tang); r.group.rotateX(up ? -slope * .4 + .12 : -slope); r.body.rotation.set(0, spin % 6.283, -lean * .52 - tumble);
+    const c = clamp(.3 + cr * .75 + (up ? .35 : 0) + Math.sin(t * 9) * .02), b = Math.sin(t * 2.1) * .04; pose.off.set(0, -.2 - c * .3 - .02, -.07 - c * .12); pose.hips.copy(euler(.18 + c * .3, .35, 0)); pose.chest.copy(euler(.22 + c * .42, .75, -lean * .12)); pose.head.copy(euler(-.02, 1.25, 0));
+    pose.lua.set(.86, -.32 + b, .38).normalize(); pose.lfa.set(.75, .12, .62).normalize(); pose.rua.set(-.82, -.3 - b, -.2).normalize(); pose.rfa.set(-.7, .05, .55).normalize(); if (live) E.mimic(pose, live, .85, .5); else if (up && spin > .05) { pose.lua.set(.4, .85, .1); pose.rua.set(-.4, .85, .1); pose.lfa.set(.2, .95, .1); pose.rfa.set(-.2, .95, .1); }
+    const ay = .045 + r.rig.ankle; r.rig.leg(pose, 'l', V(.29, ay, -.02), V(.35, 0, 1)); r.rig.leg(pose, 'r', V(-.27, ay, -.02), V(-.3, 0, 1)); pose.lft.set(.18, -.42, .9).normalize(); pose.rft.set(-.18, -.42, .9).normalize(); r.rig.apply(pose);
+  }
+  const meR = makeRider(E.hero(), { jacket: '#ff6a2b' }), rider = meR.group, rig = meR.rig, botR = race && wantBot ? makeRider(E.bot(), { board: '#ffd21f' }) : null, ghosts = [];
+  if (race && wantGhost) { const g = G.load('snow', race); if (g) ghosts.push({ g, r: makeRider(E.hero(), { see: '#39c2ff' }), me: 1 }); } if (rival && rival.len === race) ghosts.push({ g: rival, r: makeRider(E.hero(), { see: '#ff5fc0' }) });
+  const label = (text, color) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: E.canvasTex(512, 128, (g, w, h) => { g.font = 'italic 900 74px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; const l = Math.min(w - 20, g.measureText(text).width + 60); g.fillStyle = 'rgba(15,20,28,.8)'; g.beginPath(); g.roundRect((w - l) / 2, 14, l, 100, 30); g.fill(); g.fillStyle = color; g.fillText(text, w / 2, 68, w - 60); }), transparent: true, depthWrite: false })); s.scale.set(1.5, .375, 1); s.position.y = 2.05; return s; };
+  if (botR) botR.group.add(label('RUBIX Bot', '#ffd21f')); for (const o of ghosts) o.r.group.add(label(o.me ? 'Your best' : o.g.name, o.me ? '#7fdcff' : '#ff9ad8'));
+  if (course) { const arch = new THREE.Group(), tx = E.canvasTex(2048, 64, (g, w, h) => { for (let i = 0; i < 40; i++) { g.fillStyle = i % 2 ? '#ffd21f' : '#f4482b'; g.fillRect(i * 51.2, 0, 52, h); } }); arch.add(mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([V(-9, -1, 0), V(-9, 3.4, 0), V(-6.5, 5.6, 0), V(0, 6.1, 0), V(6.5, 5.6, 0), V(9, 3.4, 0), V(9, -1, 0)]), 110, .5, 28), new THREE.MeshPhysicalMaterial({ map: tx, roughness: .4, clearcoat: .4 })), mesh(new THREE.BoxGeometry(8, 1.5, .12), new THREE.MeshStandardMaterial({ map: E.canvasTex(1024, 192, (g, w, h) => { g.fillStyle = '#15181c'; g.fillRect(0, 0, w, h); g.fillStyle = '#ffd21f'; g.font = 'italic 900 150px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('FINISH', w / 2, h / 2 + 8); }), roughness: .5 }), 0, 4.7, .15)); arch.position.set(cx(course.m), height(cx(course.m), course.m), -course.m); scene.add(arch); }
   const spray = E.particles(scene, 420, .22, '#ffffff'), flakes = E.particles(scene, 500, .07, '#ffffff', .85);
   // carved track behind the board
   const TN = 150, tp = new Float32Array(TN * 6), trail = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: '#8fb0d6', roughness: .8, transparent: true, opacity: .5, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8, side: THREE.DoubleSide })); trail.geometry.setAttribute('position', new THREE.BufferAttribute(tp, 3)); trail.geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(TN * 6).map((_, i) => i % 3 === 1 ? 1 : 0), 3)); { const I = []; for (let i = 0; i < TN - 1; i++) I.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2); trail.geometry.setIndex(I); } trail.frustumCulled = false; trail.receiveShadow = true; scene.add(trail); let td = 0;
 
-  const S = { d: 0, u: 0, vu: 0, v: 9, y: 0, vy: 0, air: false, airT: 0, spin: 0, spun: 0, lives: 3, stars: 0, tricks: 0, best: 0, hurt: 0, t: 0, over: 0, lean: 0, cr: 0, kick: 0 };
-  const pose = E.newPose(), ground = (d, u) => height(cx(d) + u, d); S.y = ground(0, 0); const camP = V(); let first = true;
+  const S = { d: 0, u: 0, vu: 0, v: 9, y: 0, vy: 0, air: false, airT: 0, spin: 0, spun: 0, lives: 3, stars: 0, tricks: 0, best: 0, hurt: 0, t: 0, over: 0, lean: 0, cr: 0, kick: 0, boost: 0, go: race ? 3.2 : 0, time: 0, passed: 0 }, rec = new G.Recorder(), B = { d: 0, u: 3, vu: 0, v: 9, air: 0, vy: 0, lean: 0, cr: 0, slip: 0, spin: 0, fin: 0 };
+  const ground = (d, u) => height(cx(d) + u, d); S.y = ground(0, 0); const camP = V(); let first = true;
   const score = () => Math.round(S.d) + S.stars * 10 + S.tricks;
-  E.sound.play({ bpm: 126, bass: [55, 55, 65.4, 49] });
-  hud.cue('Lean to steer', 'Crouch for speed. Jump over logs. Duck under banners.', 4);
+  E.sound.play({ style: 'house', bpm: 124, bass: [55, 55, 65.4, 49] });
+  if (!race) hud.cue('Lean to steer', 'Crouch for speed. Jump over logs. Duck under banners.', 4); S.u = race ? -1.5 : 0;
 
-  function crash(what) { S.lives--; S.hurt = 1.6; S.v *= .35; E.sound.bad(); for (let i = 0; i < 60; i++) spray.emit(rider.position.x, rider.position.y + .4, rider.position.z, rand(-4, 4), rand(1, 6), rand(-6, 2), 1); hud.cue(what, S.lives > 0 ? S.lives + (S.lives > 1 ? ' lives left' : ' life left') : 'Run over', 1.4); if (S.lives <= 0) S.over = 1.8; }
+  // RUBIX Bot reads the same slope: goes round rocks, hops logs, ducks banners, and sometimes slips
+  const pace = [.9, .985, 1.06][level], slipRnd = seeded(77 + level);
+  function runBot(dt) {
+    if (B.fin) { B.v = damp(B.v, 0, 1.2, dt); B.d += B.v * dt; } else {
+      let want = Math.sin(B.d * .021) * 4, lo = 99, duck = 0; for (const o of items) { const dz = o.d - B.d; if (dz < -1 || dz > 20) continue; if (o.type === 'rock' && Math.abs(o.u - B.u) < 2.7 && dz < 14 && dz > 0 && dz < lo) { lo = dz; want = o.u + (B.u >= o.u ? 3.4 : -3.4); if (Math.abs(want) > 8.6) want = o.u - Math.sign(want) * 3.4; } if (o.type === 'log' && dz > 0 && dz < 2.6 && B.air <= 0) { B.vy = 4.4; B.air = .01; } if (o.type === 'gate' && dz < 5) duck = 1; if (o.type === 'ramp' && dz < 1 && dz > -1 && Math.abs(o.u - B.u) < 2.2 && B.air <= 0) { B.vy = 6; B.air = .3; B.sp = 1; } }
+      const top = (Math.min(17, 11.5 + B.d * .0025) + 2.6) * pace; if (B.slip > 0) B.slip -= dt; else if (slipRnd() < dt * [.05, .022, .008][level]) B.slip = 1.1; B.v = damp(B.v, B.slip > 0 ? top * .55 : top, 1, dt); const st = clamp((want - B.u) * .45, -1, 1); B.lean = damp(B.lean, st, 5, dt); B.vu = damp(B.vu, B.lean * 8, 5, dt); B.u = clamp(B.u + B.vu * dt, -8.8, 8.8); B.d += B.v * dt; B.cr = damp(B.cr, duck ? 1 : .35, 8, dt);
+      if (B.d >= course.m) B.fin = S.time; }
+    if (B.air > 0) { B.air += B.vy * dt; B.vy -= 11 * dt; if (B.sp) B.spin += dt * 7; if (B.air <= 0) { B.air = 0; B.sp = 0; B.spin = 0; } } placeRider(botR, { d: B.d, u: B.u, air: Math.max(0, B.air), lean: B.lean, cr: B.cr, spin: B.spin, vu: B.vu, v: B.v, tumble: B.slip > 0 ? Math.sin(B.slip * 9) * .25 : 0, t: S.t + 2 });
+  }
+  function finishRace() {
+    S.done = S.time; const old = ghosts.find(o => o.me)?.g || G.load('snow', race), pb = !old || S.time < old.time, medal = S.time <= course.gold ? 'Gold' : S.time <= course.silver ? 'Silver' : S.time <= course.bronze ? 'Bronze' : ''; if (pb) G.save('snow', race, name, S.time, rec.bytes()); S.res = { pb, medal, old }; const beat = !botR || !B.fin; hud.cue(pb ? 'NEW BEST' : beat && botR ? 'YOU WIN' : 'FINISH', clock(S.time), 2.4); E.sound.good(); E.sound.crowd(.4); E.shake(.3); S.over = 3;
+  }
+  function crash(what) { E.shake(.8); hud.flash('#ffffff60'); if (!race) S.lives--; S.hurt = 1.6; S.v *= race ? .45 : .35; E.sound.bad(); for (let i = 0; i < 60; i++) spray.emit(rider.position.x, rider.position.y + .4, rider.position.z, rand(-4, 4), rand(1, 6), rand(-6, 2), 1); hud.cue(what, race ? 'Keep going!' : S.lives > 0 ? S.lives + (S.lives > 1 ? ' lives left' : ' life left') : 'Run over', 1.2); if (S.lives <= 0) S.over = 1.8; }
   function update(dt, inp) {
     S.t += dt; const st = S.over ? 0 : inp.steer;
-    if (S.over) { S.over -= dt; S.v = damp(S.v, 0, 2, dt); if (S.over <= 0) return end({ score: score(), title: 'What a run', stats: [['Distance', Math.round(S.d) + ' m'], ['Stars', S.stars], ['Trick points', S.tricks], ['Longest air', S.best.toFixed(1) + ' s']] }); }
+    if (race && S.go > 0) { const a = Math.ceil(S.go); S.go -= dt; if (S.go <= 0) { hud.cue('GO', '', .7); E.sound.tone(880, .4, 'square', .16); } else if (Math.ceil(S.go) !== a || !S.beep) { S.beep = 1; const n = Math.ceil(S.go); if (n <= 3) { hud.cue(String(n), useCam ? 'Lean to steer, crouch for speed' : 'Drag to steer, hold down to tuck', .9); E.sound.tone(440, .16, 'square', .13); } } }
+    const held = race && S.go > 0; if (race && !held && !S.done) { S.time += dt; }
+    if (S.over) { S.over -= dt; S.v = damp(S.v, 0, 2, dt); if (S.over <= 0 && race) { const { pb, medal, old } = S.res, rows = [['Your time', clock(S.done)], ['Medal', medal || 'None yet. Bronze is ' + clock(course.bronze)]]; if (old) rows.push(['Your ghost', clock(old.time)]); if (rival) rows.push([rival.name, clock(rival.time)]); if (botR) rows.push(['RUBIX Bot', B.fin ? clock(B.fin) : 'Behind you']); rows.push(['Stars', S.stars]); return end({ score: clock(S.done), raw: Math.round(100000 / S.done), record: pb, label: rival ? S.done < rival.time ? 'You beat ' + rival.name : rival.name + ' is still ahead' : medal ? medal + ' medal' : 'Race time', title: rival && S.done < rival.time ? 'Champion' : pb ? 'New best' : 'Finished', stats: rows, share: { sport: 'snow', len: race } }); } if (S.over <= 0) return end({ score: score(), title: 'What a run', stats: [['Distance', Math.round(S.d) + ' m'], ['Stars', S.stars], ['Trick points', S.tricks], ['Longest air', S.best.toFixed(1) + ' s']] }); }
     S.cr = damp(S.cr, inp.crouch, 10, dt); S.lean = damp(S.lean, st, 7, dt);
-    const top = Math.min(17, 11.5 + S.d * .0025) + S.cr * 6; S.v = damp(S.v, S.over ? 0 : top - Math.abs(S.lean) * 2, .8, dt);
-    S.vu = damp(S.vu, S.lean * (5.5 + S.v * .32), S.air ? 1.5 : 5, dt); S.u = clamp(S.u + S.vu * dt, -HALF, HALF); S.d += S.v * dt;
+    const top = Math.min(17, 11.5 + S.d * .0025) + S.cr * 6 + (S.boost > 0 ? 3.5 : 0); if (S.boost > 0) S.boost -= dt; S.v = held ? 0 : damp(Math.max(S.v, race ? 5 : 0), S.over ? 0 : top - Math.abs(S.lean) * 2, .8, dt);
+    S.vu = damp(S.vu, S.lean * (5.5 + S.v * .32), S.air ? 1.5 : 5, dt); S.u = clamp(S.u + S.vu * dt, -HALF, HALF); S.d += S.v * dt; if (race && !S.done && S.d >= course.m) finishRace();
     // up and down
-    const g = ground(S.d, S.u); let hop = !S.over && fresh('jump');
+    const g = ground(S.d, S.u); let hop = !S.over && !held && fresh('jump');
     if (!S.air) { S.y = g; if (hop || S.kick) { S.vy = S.kick || 5.6; S.vy -= S.v * .25 * .6; S.vy = Math.max(S.vy, 3); S.air = true; S.airT = 0; S.spun = 0; S.kick = 0; E.sound.hop(); } }
     else { S.airT += dt; S.vy -= 13 * dt; S.y += S.vy * dt; if (inp.armsUp || inp.swing && fresh('swing', .4)) S.spin = 1; if (S.spin && S.airT > .1) S.spun += dt * 7.5;
       if (S.y <= g) { S.air = false; S.y = g; S.best = Math.max(S.best, S.airT); const turns = Math.round(S.spun / 6.283); if (turns > 0) { S.tricks += turns * 50; hud.cue(turns * 360 + ' spin', '+' + turns * 50, 1.3); E.sound.good(); } else if (S.airT > .9) { S.tricks += 20; hud.cue('Big air', '+20', 1); } S.spin = 0; S.spun = 0; E.sound.noise(.3, 500, .35); for (let i = 0; i < 40; i++) spray.emit(rider.position.x, S.y + .1, -S.d, rand(-3, 3), rand(1, 3.5), rand(-S.v, 0) * .7, .8); } }
     if (S.hurt > 0) S.hurt -= dt;
-    const x = cx(S.d) + S.u, slope = Math.atan(height(x, S.d) - height(x, S.d + 1)), tang = Math.atan((cx(S.d + .5) - cx(S.d - .5)) + S.vu / Math.max(5, S.v) * 1.2);
-    rider.position.set(x, S.y, -S.d); rider.rotation.set(0, 0, 0); rider.rotateY(-tang); rider.rotateX(S.air ? -slope * .4 + .12 : -slope); body.rotation.set(0, S.spun % 6.283, 0); const tumble = S.hurt > .9 ? Math.sin((1.6 - S.hurt) / .7 * Math.PI) : 0; body.rotation.z = -S.lean * .52 - tumble * .9 * Math.sign(S.lean || 1);
-    // body pose: knees bent, side-on, looking down the hill
-    const c = clamp(.3 + S.cr * .75 + (S.air ? .35 : 0) + Math.sin(S.t * 9) * .02), b = Math.sin(S.t * 2.1) * .04; pose.off.set(0, -.2 - c * .3 - .02, -.07 - c * .12);
-    pose.hips.copy(euler(.18 + c * .3, .35, 0)); pose.chest.copy(euler(.22 + c * .42, .75, -S.lean * .12)); pose.head.copy(euler(-.02, 1.25, 0));
-    pose.lua.set(.86, -.32 + b, .38).normalize(); pose.lfa.set(.75, .12, .62).normalize(); pose.rua.set(-.82, -.3 - b, -.2).normalize(); pose.rfa.set(-.7, .05, .55).normalize();
-    if (inp.live) E.mimic(pose, inp.live, .85, .5); else if (S.air && S.spin) { pose.lua.set(.4, .85, .1); pose.rua.set(-.4, .85, .1); pose.lfa.set(.2, .95, .1); pose.rfa.set(-.2, .95, .1); }
-    const ay = .045 + rig.ankle; rig.leg(pose, 'l', V(.29, ay, -.02), V(.35, 0, 1)); rig.leg(pose, 'r', V(-.27, ay, -.02), V(-.3, 0, 1)); pose.lft.set(.18, -.42, .9).normalize(); pose.rft.set(-.18, -.42, .9).normalize(); rig.apply(pose);
-    rig.root.visible = S.hurt > 0 && S.hurt < 1 ? Math.floor(S.hurt * 12) % 2 === 0 : true;
+    const x = cx(S.d) + S.u, tumble = S.hurt > .9 ? Math.sin((1.6 - S.hurt) / .7 * Math.PI) * .9 * Math.sign(S.lean || 1) : 0;
+    placeRider(meR, { d: S.d, u: S.u, air: Math.max(0, S.y - g), lean: S.lean, cr: S.cr, spin: S.spun, vu: S.vu, v: S.v, tumble, live: inp.live, t: S.t });
+    if (race) { if (!held && !S.done) rec.add(S.time, { d: S.d, u: S.u, air: Math.max(0, S.y - g), lean: S.lean, cr: S.cr, spin: S.spun }); if (botR) held ? placeRider(botR, { ...B, t: S.t }) : runBot(dt); for (const o of ghosts) { const q = o.g.at(held ? 0 : S.time); if (held) q.d = 0; placeRider(o.r, { ...q, t: S.t + 1 }); o.r.group.visible = S.time < o.g.time + 1.5; } }
+    rig.root.visible = true;
     // world
     for (const s of strips) if ((s.i + 1) * LEN < S.d - 30) fill(s, s.i + strips.length); for (let i = 0; i < NT; i++) if (trees[i] < S.d - 14) plant(i, S.d + rand(235, 285)); while (nextD < S.d + 210) spawn();
     peaks.position.set(x, S.y + 8, -S.d); sun.follow(rider.position.clone().add(V(0, 0, -5)));
     for (let i = items.length - 1; i >= 0; i--) {
       const o = items[i], dz = o.d - S.d, du = Math.abs(o.u - S.u), up = S.y - g; if (o.type === 'star') o.o.rotation.y = S.t * 2.5 + o.d;
-      let gone = dz < -9;
-      if (o.type === 'star' && Math.abs(dz) < .9 && du < 1.05 && Math.abs(S.y + .8 - o.o.position.y) < 1.35) { S.stars++; E.sound.coin(); for (let j = 0; j < 12; j++) spray.emit(o.o.position.x, o.o.position.y, o.o.position.z, rand(-2, 2), rand(0, 3), rand(-S.v, -2), .5); gone = true; }
+      let gone = dz < -9 && (!botR || o.d < B.d - 3 || dz < -60);
+      if (o.type === 'star' && Math.abs(dz) < .9 && du < 1.05 && Math.abs(S.y + .8 - o.o.position.y) < 1.35) { S.stars++; S.boost = .8; E.sound.coin(); for (let j = 0; j < 12; j++) spray.emit(o.o.position.x, o.o.position.y, o.o.position.z, rand(-2, 2), rand(0, 3), rand(-S.v, -2), .5); gone = true; }
       else if (!o.hit && Math.abs(dz) < .6 + S.v * dt * .5) { const safe = S.hurt > 0;
         if (o.type === 'rock' && du < .55 + o.s * .72 && up < o.s * .75) { o.hit = 1; if (!safe) crash('Rock'); }
         if (o.type === 'log' && du < 3.4 && up < .38) { o.hit = 1; if (!safe) crash('Jump the log'); }
@@ -141,7 +173,8 @@ export function snowGame({ hud, end }) {
     for (let i = 0; i < 4; i++) flakes.emit(x + rand(-14, 14), S.y + rand(1, 9), -S.d - rand(2, 26), rand(-1, 1), -1, 1, 1.8); spray.update(dt, 7); flakes.update(dt, .3); E.sound.wind(clamp(S.v / 24) * .28);
     // camera
     const back = 4.5, cd = S.d - back, cX = lerp(x, cx(cd) + S.u * .8, .6), want = V(cX, Math.max(height(cX, cd) + 1.5, S.y + 2.05), -cd); if (first) { camP.copy(want); first = false; } camP.x = damp(camP.x, want.x, 6, dt); camP.y = damp(camP.y, want.y, 7, dt); camP.z = want.z; E.camera.position.copy(camP); const ld = S.d + 9; E.camera.up.set(S.lean * .09, 1, 0); E.camera.lookAt(lerp(x, cx(ld) + S.u * .7, .5), lerp(S.y, height(cx(ld), ld), .6) + 1.15, -ld); E.setFov(62 + S.v * .45);
-    hud.stats([['Score', score()], ['Speed', Math.round(S.v * 3.6) + ' km/h'], ['Lives', '●'.repeat(Math.max(0, S.lives)) + '○'.repeat(3 - Math.max(0, S.lives))]]);
+    if (race) { const gh = ghosts.find(o => !o.me) || ghosts[0], df = gh && !held ? S.time - gh.g.timeAt(S.d) : null, rows = [['Time', clock(S.done || S.time)]]; if (gh) rows.push([gh.me ? 'vs your best' : 'vs ' + gh.g.name, df === null || S.d < 5 ? '0.0' : (df < 0 ? '-' : '+') + Math.abs(df).toFixed(1)]); if (botR) rows.push(['Bot', B.d > S.d ? Math.round(B.d - S.d) + ' m ahead' : Math.round(S.d - B.d) + ' m back']); if (!gh || !botR) rows.push(['Speed', Math.round(S.v * 3.6) + ' km/h']); hud.stats(rows); hud.progress(clamp(S.d / course.m), [...(botR ? [[clamp(B.d / course.m), '#ffd21f']] : []), ...ghosts.map(o => [clamp(o.g.at(held ? 0 : S.time).d / course.m), o.me ? '#39c2ff' : '#ff5fc0'])]); }
+    else hud.stats([['Score', score()], ['Speed', Math.round(S.v * 3.6) + ' km/h'], ['Lives', '●'.repeat(Math.max(0, S.lives)) + '○'.repeat(3 - Math.max(0, S.lives))]]);
   }
-  return { scene, update, S, items, rider };
+  return { scene, update, S, B, items, rider, ghosts };
 }

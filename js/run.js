@@ -28,7 +28,8 @@ export function exercise(rig, pose, base, kind, ph) {
   return pose;
 }
 
-export function runGame({ hud, end, option: mins = 3, cam: useCam }) {
+const gkey = m => 'rubix-ghost-run-' + m; const loadRun = m => { try { return JSON.parse(localStorage.getItem(gkey(m))); } catch (e) { return null; } };
+export function runGame({ hud, end, option: mins = 3, ghost = true, cam: useCam }) {
   const scene = new THREE.Scene(), sunDir = V(-.52, .2, -.83);
   scene.fog = new THREE.Fog('#f6cfa8', 60, 420);
   E.makeSky(scene, { top: '#4a86c5', mid: '#f3b98c', low: '#ffdcae', sunDir, sunColor: '#ffc27a', clouds: .85, cloudColor: '#ffe6d2' }); scene.environmentIntensity = .62;
@@ -83,22 +84,24 @@ export function runGame({ hud, end, option: mins = 3, cam: useCam }) {
 
   // ---- runners ----
   const me = E.hero(), coach = E.bot(); scene.add(me.root, coach.root); me.root.rotation.y = coach.root.rotation.y = Math.PI; me.grip(['Left', 'Right'], .8); coach.grip(['Left', 'Right'], .6); const pose = E.newPose(), pc = E.newPose(), run = E.newPose(), base = E.newPose(), ex = E.newPose(), burst = E.particles(scene, 120, .14, '#ffb347');
+  // your best session runs beside you as a see-through ghost
+  const old = ghost ? loadRun(mins) : null, gr = old && E.hero(), gp = E.newPose(), log = []; let gph = 0; if (gr) { scene.add(gr.root); gr.root.rotation.y = Math.PI; const m = new THREE.MeshPhysicalMaterial({ color: '#39c2ff', emissive: '#39c2ff', emissiveIntensity: .35, transparent: true, opacity: .42 }); gr.root.traverse(n => { if (n.isMesh) { n.material = m; n.castShadow = false; } }); }
   // jog - workout - jog ... until the time is up, then a cool-down
   const order = ['squat', 'jack', 'knees', 'bend', 'jump', 'punch'], S = { t: 0, d: 0, x: 0, v: 0, y: 0, vy: 0, air: false, ph: 0, cph: 0, steps0: null, steps: 0, mode: 'jog', next: 32, k: 0, kind: 'squat', reps: 0, stage: 0, lastSteer: 0, counts: {}, fruit: 0, combo: 0, clean: 0, exT: 0, demo: 0, stopD: 0, stumble: 0, yaw: Math.PI, cyaw: Math.PI, orbit: 0, idleT: 0, total: mins * 60, kn: 0, pts: 0, prevStep: 0 }; const camP = V(0, 2.4, 6), look = V(); let init = true;
-  E.sound.play({ bpm: 122, bass: [65.4, 65.4, 87.3, 98] }); hud.cue('Good morning', useCam ? 'Run on the spot to start' : 'Swipe up to jump, down to squat', 3); E.sound.say('Good morning. Let us go for a run.');
+  E.sound.play({ style: 'highlife', bpm: 120, bass: [65.4, 65.4, 87.3, 98] }); hud.cue('Good morning', useCam ? 'Run on the spot to start' : 'Tap quickly to run', 3); E.sound.say('Good morning. Let us go for a run.');
   const praise = ['Lovely work.', 'Strong.', 'That is the way.', 'Great effort.'];
 
   function startStation() { S.mode = 'arrive'; S.kind = S.last ? 'reach' : order[S.k++ % order.length]; S.stopD = S.d + 15; arch.position.set(0, 0, -S.stopD - 3.2); matMesh.position.set(0, .02, -S.stopD); for (const o of items) if (o.d > S.d + 4) { o.kill = 1; } nextD = S.stopD + 26; hud.cue(MOVES[S.kind].name.toUpperCase(), 'Coming up', 1.8); }
   function rep() { S.reps++; S.counts[S.kind] = (S.counts[S.kind] || 0) + 1; S.pts += 5; E.sound.tone(520 + S.reps * 22, .12, 'triangle', .3); const n = MOVES[S.kind].n; if (S.reps >= n) { E.sound.good(); S.mode = 'leave'; S.exT = 0; S.pts += 25; hud.task(null); hud.cue('DONE', S.last ? 'Session complete' : 'Back to the run', 1.6); E.sound.say(S.last ? 'Session complete. Well done.' : pick(praise)); for (let i = 0; i < 70; i++) burst.emit(S.x + rand(-1, 1), 1.4, -S.d, rand(-3, 3), rand(2, 6), rand(-3, 3), 1.1); } else if (n - S.reps === 3) E.sound.say('Three more.'); }
 
   function update(dt, inp) {
-    S.t += dt; if (S.steps0 === null) S.steps0 = inp.steps; if (S.mode !== 'jog' && S.mode !== 'leave') { } const newSteps = inp.steps - S.steps0; if (useCam && newSteps > S.prevStep) { if (S.mode !== 'work') S.steps += newSteps - S.prevStep; S.prevStep = newSteps; }
-    const work = S.mode === 'work', M = MOVES[S.kind]; let want = useCam ? (inp.pace > .12 ? 1.8 + inp.pace * 4.6 : 0) : 4.7;
-    if (S.mode === 'arrive') { const l = S.stopD - S.d; want = Math.min(Math.max(want, 2.4), Math.max(.5, l * 1.3)); if (l < .12) { S.mode = 'work'; S.reps = 0; S.stage = 0; S.exT = 0; S.demo = 0; S.kn = inp.steps; S.pn = inp.punches; S.lastP = 0; hud.cue(M.name.toUpperCase(), M.tip, 2.6); E.sound.say(M.say); } }
-    if (work) want = 0; if (S.mode === 'leave') { S.exT += dt; want = S.exT > 1.4 && !S.last ? Math.max(3, want) : 0; if (S.exT > 1.4) { if (S.last) { if (S.exT > 2.8) { const sum = Object.entries(S.counts).filter(([k]) => k !== 'reach').map(([k, v]) => [MOVES[k].name, v]); return end({ score: Math.round(S.d) + S.pts, label: 'Points', title: 'Morning done', stats: [['Active time', Math.floor(S.t / 60) + ' min ' + Math.round(S.t % 60) + ' s'], ['Distance', Math.round(S.d) + ' m'], ...(useCam ? [['Steps', S.steps]] : []), ['Fruit collected', S.fruit], ...sum] }); } } else { S.mode = 'jog'; S.next = S.t + (mins > 3 ? 40 : 26); } } }
+    S.t += dt; if (S.steps0 === null) S.steps0 = inp.steps; if (S.mode !== 'jog' && S.mode !== 'leave') { } const newSteps = inp.steps - S.steps0; if (newSteps > S.prevStep) { if (S.mode !== 'work') S.steps += newSteps - S.prevStep; S.prevStep = newSteps; }
+    const work = S.mode === 'work', M = MOVES[S.kind]; let want = inp.pace > .12 ? 1.8 + inp.pace * 4.6 : 0; // she only moves when you do
+    if (S.mode === 'arrive') { const l = S.stopD - S.d; want = Math.min(want, Math.max(.5, l * 1.3)); if (l < .12) { S.mode = 'work'; S.reps = 0; S.stage = 0; S.exT = 0; S.demo = 0; S.kn = inp.steps; S.pn = inp.punches; S.lastP = 0; hud.cue(M.name.toUpperCase(), M.tip, 2.6); E.sound.say(M.say); } }
+    if (work) want = 0; if (S.mode === 'leave') { S.exT += dt; want = S.exT > 1.4 && !S.last ? want : 0; if (S.exT > 1.4) { if (S.last) { if (S.exT > 2.8) { const sum = Object.entries(S.counts).filter(([k]) => k !== 'reach').map(([k, v]) => [MOVES[k].name, v]); const mine = Math.round(S.d) + S.pts, prev = loadRun(mins); if (!prev || S.d > prev.d.at(-1)) try { localStorage.setItem(gkey(mins), JSON.stringify({ d: log })); } catch (e) { } if (prev) sum.unshift(['Your ghost ran', Math.round(prev.d.at(-1)) + ' m']); return end({ score: mine, label: 'Points', title: 'Morning done', stats: [['Active time', Math.floor(S.t / 60) + ' min ' + Math.round(S.t % 60) + ' s'], ['Distance', Math.round(S.d) + ' m'], ['Steps', S.steps], ['Fruit collected', S.fruit], ...sum] }); } } else { S.mode = 'jog'; S.next = S.t + (mins > 3 ? 40 : 26); } } }
     if (S.mode === 'jog') { if (S.t >= S.total) { S.last = 1; startStation(); } else if (S.t >= S.next && S.total - S.t > 12) startStation(); }
     if (S.stumble > 0) { S.stumble -= dt; want *= .45; } S.v = damp(S.v, want, 4, dt); S.d += S.v * dt;
-    if (useCam && S.mode === 'jog') { S.idleT = S.v < .8 ? S.idleT + dt : 0; if (S.idleT > 4) { S.idleT = -4; hud.cue('Keep running', 'Run on the spot to move', 1.8); } }
+    if (S.mode === 'jog' || S.mode === 'arrive') { S.idleT = S.v < .8 ? S.idleT + dt : 0; if (S.idleT > 4) { S.idleT = -4; hud.cue('Run!', useCam ? 'Run on the spot to move' : 'Tap quickly to run', 1.8); } }
     S.x = damp(S.x, work || S.mode === 'arrive' ? 0 : inp.steer * 2.25, 6, dt);
     const j = fresh('jump'); if (j && !S.air && !(work && S.kind !== 'jump' && S.kind !== 'jack')) { S.vy = 4.7; S.air = true; E.sound.hop(); if (work && S.kind === 'jump') rep(); }
     if (S.air) { S.vy -= 11.5 * dt; S.y += S.vy * dt; if (S.y <= 0) { S.y = 0; S.air = false; E.sound.noise(.08, 300, .3); } }
@@ -124,6 +127,7 @@ export function runGame({ hud, end, option: mins = 3, cam: useCam }) {
     // coach jogs ahead, then turns round to show the move
     const cd = work || S.mode === 'leave' || S.mode === 'arrive' ? S.stopD + 2.15 : S.d + 6.5; if (init) S.cd = cd; const od = S.cd; S.cd += clamp(cd - S.cd, -9 * dt, 9 * dt); const cv = (S.cd - od) / Math.max(dt, 1e-3), face = work && Math.abs(cv) < 1; S.cph += dt * (Math.abs(cv) * .25 + .2); S.cyaw = damp(S.cyaw, face ? 0 : Math.PI, 6, dt); S.cx = damp(S.cx ?? 2.5, face || S.mode === 'arrive' ? .75 : 2.5, 3, dt); S.cex = (S.cex || 0) + dt * M.rate;
     if (face) exercise(coach, pc, base, S.kind, S.cex); else { exercise(coach, pc, base, 'reach', 0); E.clipPose('run', S.cph, run); E.mixPose(pc, run, clamp(Math.abs(cv) / 1.6)); } coach.root.position.set(S.cx, 0, -S.cd); coach.root.rotation.y = S.cyaw; coach.apply(pc);
+    while (log.length <= S.t) log.push(+S.d.toFixed(1)); if (gr) { const a = old.d, i = Math.min(a.length - 1, Math.floor(S.t)), j = Math.min(a.length - 1, i + 1), gd = lerp(a[i], a[j], Math.min(1, S.t - i)), gv = a[j] - a[i]; S.gap = gd - S.d; gph += dt * (gv * .27 + .2) * (gv > .2 ? 1 : 0); gr.root.position.set(-2.55, 0, -gd); gr.root.visible = Math.abs(gd - S.d) > .01 || S.t > .5; exercise(gr, gp, base, 'reach', 0); E.clipPose('run', gph, run); E.mixPose(gp, run, clamp(gv / 1.6)); gr.apply(gp); }
     // world moves along with you
     groundG.position.z = -Math.floor(S.d / 6.6) * 6.6 - 150; foams.forEach((f, i) => { const u = (S.t * .11 + i * .5) % 1; f.position.set(-19.8 + Math.sin(u * 3.14159) * 3, -.7 + i * .012 + Math.sin(u * 3.14) * .1, 0); f.material.opacity = Math.sin(u * 3.14159) * .95; }); wn.offset.set(S.t * .012, S.t * .02);
     for (const p of props) if (p.position.z > -S.d + 12) p.position.z -= SPAN; palms.data.forEach((o, i) => { if (o.s[2] > -S.d + 14) { o.s[2] -= SPAN; palms.put(i); } }); palms.update(S.t); for (let i = 0; i < NB; i++) if (bz[i] > -S.d + 12) bush(i, bz[i] - SPAN);
@@ -134,7 +138,7 @@ export function runGame({ hud, end, option: mins = 3, cam: useCam }) {
     burst.update(dt, 8); init = false;
     // camera: behind while running, swings round to the side for workouts
     const tall = E.camera.aspect < 1; S.orbit = damp(S.orbit, work || S.mode === 'leave' && S.exT < 1.2 ? 1 : 0, 2.2, dt); const a = -S.orbit * .6, R = lerp(tall ? 5 : 4.6, tall ? 5.6 : 4.9, S.orbit); camP.set(lerp(S.x * .75, .45, S.orbit) - Math.sin(a) * R, lerp(2.35, 1.75, S.orbit), -S.d + Math.cos(a) * R); if (S.air) camP.y += S.y * .25; E.camera.position.copy(camP); look.set(lerp(S.x * .85, .55, S.orbit), lerp(1.25, .95, S.orbit), -S.d - lerp(5, 1, S.orbit)); E.camera.lookAt(look); E.setFov(tall ? 50 : 66);
-    const l = Math.max(0, S.total - S.t); hud.stats([['Points', Math.round(S.d) + S.pts], ['Distance', Math.round(S.d) + ' m'], [S.last ? 'Cool down' : 'Time left', Math.floor(l / 60) + ':' + String(Math.floor(l % 60)).padStart(2, '0')]]);
+    const l = Math.max(0, S.total - S.t); hud.stats([['Points', Math.round(S.d) + S.pts], [gr ? 'vs ghost' : 'Distance', gr ? (S.gap > 0 ? '-' : '+') + Math.abs(Math.round(S.gap)) + ' m' : Math.round(S.d) + ' m'], [S.last ? 'Cool down' : 'Time left', Math.floor(l / 60) + ':' + String(Math.floor(l % 60)).padStart(2, '0')]]);
   }
   return { scene, update, S, items };
 }

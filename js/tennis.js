@@ -1,7 +1,7 @@
 // Game 2: tennis. Swing in time: forehand, backhand, volley at the net, smash on the high ball.
 import * as THREE from 'three';
 import * as E from './engine.js';
-import { fresh } from './tracker.js';
+import { fresh, move } from './tracker.js';
 const { V, clamp, lerp, damp, rand, pick, mat, mesh, euler } = E;
 const G = 9.81, W = 4.115, L = 11.885, BR = .036;
 
@@ -60,27 +60,27 @@ export function tennisGame({ hud, end, option = 0, cam: useCam }) {
   const ball = mesh(new THREE.SphereGeometry(BR * 1.55, 32, 24), new THREE.MeshStandardMaterial({ color: '#dcf23a', roughness: .85, emissive: '#7f8f10', emissiveIntensity: .45 })); scene.add(ball);
   const TR = 22, trail = new THREE.InstancedMesh(new THREE.SphereGeometry(BR * 1.3, 12, 8), new THREE.MeshBasicMaterial({ color: '#f2ff8a', transparent: true, opacity: .28, depthWrite: false }), TR); trail.frustumCulled = false; scene.add(trail); const hist = Array.from({ length: TR }, () => V(0, -9, 0));
   const ringM = new THREE.MeshBasicMaterial({ color: '#ffd21f', transparent: true, opacity: .95, depthTest: false }), ring = new THREE.Mesh(new THREE.TorusGeometry(1, .035, 12, 72), ringM), core = new THREE.Mesh(new THREE.TorusGeometry(.3, .018, 12, 60), new THREE.MeshBasicMaterial({ color: '#fff', transparent: true, opacity: .9, depthTest: false })); ring.renderOrder = core.renderOrder = 9; scene.add(ring, core);
-  const spot = new THREE.Mesh(new THREE.RingGeometry(.16, .22, 40), new THREE.MeshBasicMaterial({ color: '#fff', transparent: true, opacity: .7 })); spot.rotation.x = -Math.PI / 2; scene.add(spot); const dust = E.particles(scene, 90, .12, '#ffffff', .6);
+  const spot = new THREE.Mesh(new THREE.RingGeometry(.5, .72, 56), new THREE.MeshBasicMaterial({ color: '#ffd21f', transparent: true, opacity: .85, depthWrite: false })); spot.rotation.x = -Math.PI / 2; scene.add(spot); const dust = E.particles(scene, 90, .12, '#ffffff', .6);
 
   // ---- ball flight ----
   const S = { me: 0, foe: 0, state: 'wait', T: 1.2, server: 0, b: { p: V(0, 1, 9), v: V(), bounces: 0 }, inc: null, plan: null, rally: 0, bestRally: 0, winners: 0, last: '', t: 0, hits: { forehand: 0, backhand: 0, volley: 0, smash: 0 } };
   const aim = (p, tx, tz, T, clear = 1.2) => { const v = V(); for (let k = 0; k < 40; k++) { v.set((tx - p.x) / T, (BR - p.y) / T + G * T / 2, (tz - p.z) / T); const t0 = -p.z / v.z; if (t0 <= 0 || t0 >= T || p.y + v.y * t0 - G * t0 * t0 / 2 > clear) break; T += .04; } return { v, T }; };
-  const at = (p, v, t) => V(p.x + v.x * t, p.y + v.y * t - G * t * t / 2, p.z + v.z * t), bounceV = v => V(v.x * .62, Math.abs(v.y) * .74, v.z * .62), LV = [{ reach: .62, pace: 1.18, win: .36 }, { reach: .8, pace: 1, win: .3 }, { reach: 1.02, pace: .87, win: .22 }][option];
+  const at = (p, v, t) => V(p.x + v.x * t, p.y + v.y * t - G * t * t / 2, p.z + v.z * t), bounceV = v => V(v.x * .62, Math.abs(v.y) * .74, v.z * .62), LV = [{ reach: .62, pace: 1.18, win: .36, wide: 1.9 }, { reach: .8, pace: 1, win: .3, wide: 2.8 }, { reach: 1.02, pace: .87, win: .22, wide: 3.6 }][option];
   const shoot = (p, v) => { S.b.p.copy(p); S.b.v.copy(v); S.b.bounces = 0; };
   // The other player sends a ball: work out where and when you will meet it.
   function foeHit(serve) {
     const p = S.b.p.clone(), k = serve ? 'ground' : S.last === 'volley' && Math.random() < .55 ? 'lob' : S.rally < 1 ? 'ground' : pick(['ground', 'ground', 'ground', 'short', 'lob']); let tx, tz, T, inc = { kind: k };
-    if (k === 'ground') { tx = rand(-3, 3); tz = serve ? rand(5, 6) : rand(7, 9.6); T = rand(1.25, 1.5) * LV.pace; } else if (k === 'short') { tx = rand(-2, 2); tz = 8.5; T = 1.55 * LV.pace; } else { tx = rand(-1.5, 1.5); tz = 8; T = 2.5; }
+    if (k === 'ground') { tx = rand(-1, 1) * LV.wide; tz = serve ? rand(5, 6) : rand(7, 9.4); T = rand(1.45, 1.7) * LV.pace; } else if (k === 'short') { tx = rand(-2, 2); tz = 8.5; T = 1.8 * LV.pace; } else { tx = rand(-1.5, 1.5); tz = 8; T = 2.7; }
     const f = aim(p, tx, tz, T, k === 'short' ? 1.5 : 1.25); shoot(p, f.v); E.sound.hit(.7);
     if (k === 'ground') { const w = bounceV(at(V(), f.v, 0).set(f.v.x, f.v.y - G * f.T, f.v.z)), d = clamp(w.y / G * 1.1, .3, .44); inc.t = f.T + d; inc.c = V(tx + w.x * d, BR + w.y * d - G * d * d / 2, tz + w.z * d); }
     else if (k === 'short') { let t = f.T * .72; inc.t = t; inc.c = at(p, f.v, t); } // meet it before it bounces
     else { let t = f.T; while (t > 0 && at(p, f.v, t).y < 2.05) t -= .01; inc.t = t; inc.c = at(p, f.v, t); }
-    inc.c.y = clamp(inc.c.y, .45, 2.2); inc.stroke = k === 'short' ? 'volley' : k === 'lob' ? 'smash' : inc.c.x < me.p.x - .35 ? 'backhand' : 'forehand'; const s = inc.stroke === 'backhand' ? -1 : 1, off = { forehand: .72, backhand: -.6, volley: .5, smash: .16 }[inc.stroke];
-    inc.at = V(inc.c.x - off, 0, inc.c.z + (k === 'lob' ? .25 : .5)); S.inc = inc; S.plan = null; S.t0 = 0; spot.position.set(tx, .012, tz); hud.cue({ forehand: 'FOREHAND', backhand: 'BACKHAND', volley: 'VOLLEY', smash: 'SMASH' }[inc.stroke], inc.stroke === 'smash' ? (useCam ? 'Hand up, then swing down' : 'Swipe down') : '', Math.min(1.3, inc.t - .3));
+    inc.c.y = clamp(inc.c.y, .45, 2.2); inc.stroke = k === 'short' ? 'volley' : k === 'lob' ? 'smash' : inc.c.x < me.p.x - .25 ? 'backhand' : 'forehand'; const s = inc.stroke === 'backhand' ? -1 : 1, off = { forehand: .72, backhand: -.6, volley: .5, smash: .16 }[inc.stroke];
+    inc.at = V(inc.c.x - off, 0, inc.c.z + (k === 'lob' ? .25 : .5)); S.inc = inc; S.plan = null; S.t0 = 0; spot.position.set(inc.at.x, .02, inc.at.z); hud.cue({ forehand: 'FOREHAND', backhand: 'BACKHAND', volley: 'VOLLEY', smash: 'SMASH' }[inc.stroke], inc.stroke === 'smash' ? (useCam ? 'Hand up, then swing down' : 'Tap when it drops') : '', Math.min(1.3, inc.t - .3));
   }
   function myHit(q, inp, sw) {
-    const st = S.inc.stroke, p = S.b.p.clone(), power = sw.power ?? .6; let good = st === 'smash' ? (sw.over ? 1 : .55) : 1; const Q = q * good; S.hits[st]++; S.rally++; S.last = st; S.bestRally = Math.max(S.bestRally, S.rally); E.sound.hit(1.1);
-    const a = clamp(inp.steer * 1.2 + (Math.abs(inp.steer) < .15 ? (sw.dir || 0) * .35 + rand(-.45, .45) : 0), -1, 1); let tx = a * 3.5, tz = -lerp(6, 10.3, Math.random()), T = { forehand: 1.22, backhand: 1.27, volley: .85, smash: .6 }[st] * lerp(1.15, .92, power); if (st === 'volley') tz = -rand(4.5, 8.5); if (st === 'smash') tz = -rand(6, 9);
+    const st = S.inc.stroke, p = S.b.p.clone(), power = sw.power ?? .6; let good = st === 'smash' ? (sw.over ? 1 : .6) : 1; const Q = q * good; S.hits[st]++; S.rally++; S.last = st; S.bestRally = Math.max(S.bestRally, S.rally); E.sound.hit(1.1);
+    const a = clamp((useCam ? inp.steer : move().x || inp.steer) * 1.2 + (Math.abs(inp.steer) < .15 ? (sw.dir || 0) * (useCam ? .35 : .9) + rand(-.45, .45) : 0), -1, 1); let tx = a * 3.5, tz = -lerp(6, 10.3, Math.random()), T = { forehand: 1.22, backhand: 1.27, volley: .85, smash: .6 }[st] * lerp(1.15, .92, power); if (st === 'volley') tz = -rand(4.5, 8.5); if (st === 'smash') tz = -rand(6, 9);
     if (sw.serve) { tz = -rand(4.8, 6); tx = clamp(tx, -3, 3); T = .95; }
     if (!sw.serve && Q < .2 && Math.random() < .5) { tx *= 1.5; tz = -13.4; S.miss = 'Long'; } else S.miss = null;
     const f = aim(p, tx, tz, T, st === 'smash' ? 1.05 : 1.15); shoot(p, f.v); const w = bounceV(V(f.v.x, f.v.y - G * f.T, f.v.z)), d = clamp(w.y / G * 1.1, .28, .44), c = V(tx + w.x * d, BR + w.y * d - G * d * d / 2, tz + w.z * d), run = Math.abs(c.x - foe.p.x);
@@ -88,7 +88,7 @@ export function tennisGame({ hud, end, option = 0, cam: useCam }) {
     hud.cue(Q > .8 ? 'PERFECT' : Q > .45 ? 'GOOD' : sw.early ? 'EARLY' : 'LATE', st[0].toUpperCase() + st.slice(1), .7); cheer = Math.max(cheer, Q * .5);
   }
   function point(mine, why) {
-    if (S.state !== 'rally') return; mine ? S.me++ : S.foe++; if (mine) { cheer = 1; E.sound.crowd(.45); E.sound.good(); if (S.last === 'smash' || S.last === 'volley') S.winners++; } else { E.sound.tone(330, .25, 'triangle', .25, 220); } S.state = 'wait'; S.T = 2; S.inc = S.plan = null; S.rally = 0; S.server ^= (S.me + S.foe) % 2; spot.position.y = -1; hud.cue(mine ? 'YOUR POINT' : why || 'THEIR POINT', S.me + ' - ' + S.foe, 1.7);
+    if (S.state !== 'rally') return; mine ? S.me++ : S.foe++; if (mine) { cheer = 1; E.sound.crowd(.45); if (S.last === 'smash') E.shake(.5); E.sound.good(); if (S.last === 'smash' || S.last === 'volley') S.winners++; } else { E.sound.tone(330, .25, 'triangle', .25, 220); } S.state = 'wait'; S.T = 2; S.inc = S.plan = null; S.rally = 0; S.server ^= (S.me + S.foe) % 2; spot.position.y = -1; hud.cue(mine ? 'YOUR POINT' : why || 'THEIR POINT', S.me + ' - ' + S.foe, 1.7);
     if (Math.max(S.me, S.foe) >= 7 && Math.abs(S.me - S.foe) >= 2) { S.state = 'over'; S.T = 2.6; }
   }
   // ---- moving and swinging a player ----
@@ -101,7 +101,7 @@ export function tennisGame({ hud, end, option = 0, cam: useCam }) {
     if (m > .02) { E.clipPose('run', lv.z < -.8 ? -P.phase * 1.3 : P.phase * 1.3, P.run); if (turn) { const q = euler(0, turn, 0); for (const k of ['lth', 'lsh', 'lft', 'rth', 'rsh', 'rft']) P.run[k].applyQuaternion(q); P.run.hips.premultiply(euler(0, turn * .8, 0)); P.run.chest.premultiply(euler(0, turn * .3, 0)); P.run.head.copy(euler(0, 0, 0)); } E.mixPose(pose, P.run, m); }
     // arms: ready, or through the stroke
     pose.lua.lerp(V(.35, -.75, .55), .8).normalize(); pose.lfa.lerp(V(-.45, .2, .85), .8).normalize(); let ua = base[0], fa = base[1], rk = base[2], yaw = 0, A = .9; const k = K[P.st];
-    if (k && P.stT < 1) { const t = P.stT, f = (a, b, u) => { u = E.smooth(u); ua = a[0].clone().lerp(b[0], u); fa = a[1].clone().lerp(b[1], u); rk = a[2].clone().lerp(b[2], u); yaw = lerp(a[3], b[3], u); }; if (t < P.hitAt) f(k[0], k[1], (t / P.hitAt) ** 1.6); else if (t < P.hitAt + .22) f(k[1], k[2], (t - P.hitAt) / .22); else f(k[2], base, (t - P.hitAt - .22) / .45); A = 1; }
+    if (k && P.stT < 1) { const t = Math.max(0, P.stT), f = (a, b, u) => { u = E.smooth(u); ua = a[0].clone().lerp(b[0], u); fa = a[1].clone().lerp(b[1], u); rk = a[2].clone().lerp(b[2], u); yaw = lerp(a[3], b[3], u); }; if (t < P.hitAt) f(k[0], k[1], (t / P.hitAt) ** 1.6); else if (t < P.hitAt + .22) f(k[1], k[2], (t - P.hitAt) / .22); else f(k[2], base, (t - P.hitAt - .22) / .45); A = 1; }
     else if (P.prep && k !== undefined || P.prep) { const b = K[P.prep][0], u = P.prepA = Math.min(1, (P.prepA || 0) + dt * 4); ua = base[0].clone().lerp(b[0], u); fa = base[1].clone().lerp(b[1], u); rk = base[2].clone().lerp(b[2], u); yaw = b[3] * u; }
     P.yaw = damp(P.yaw, yaw, 22, dt); pose.rua.lerp(ua, A).normalize(); pose.rfa.lerp(fa, A).normalize(); pose.chest.premultiply(euler(0, P.yaw, 0)); pose.hips.premultiply(euler(0, P.yaw * .35, 0)); if (P.prep === 'smash' || P.st === 'smash' && P.stT < .15) { pose.lua.set(.3, .9, .3).normalize(); pose.lfa.set(0, .98, .2).normalize(); pose.head.premultiply(euler(-.5, 0, 0)); }
     if (live && !(P.stT < .6) && !P.prep) { const c = pose.chest.clone(); E.mimic(pose, live, .8, .6); }
@@ -111,7 +111,7 @@ export function tennisGame({ hud, end, option = 0, cam: useCam }) {
     P.rk.lerp(rk, 1 - Math.exp(-30 * dt)).normalize(); const y = P.rk.clone().applyAxisAngle(yv, P.face), z = V(0, 0, 1).applyAxisAngle(yv, P.face + P.yaw * .4), x = y.clone().cross(z).normalize(); z.crossVectors(x, y); m4.makeBasis(x, y, z); P.r.quaternion.setFromRotationMatrix(m4); P.rig.hand('Right', P.r.position); P.r.position.addScaledVector(fingers(P), .075 * P.rig.scale); P.r.scale.setScalar(1.12);
   }
   const fingers = P => P.pose.rfa.clone().applyAxisAngle(yv, P.face), swing = (P, st, hitAt) => { P.st = st; P.stT = 0; P.hitAt = hitAt; P.prep = null; P.prepA = 0; };
-  E.sound.play({ bpm: 108, bass: [55, 55, 73.4, 65.4] }); hud.cue('First to 7', 'Swing when the yellow ring closes', 2.4); S.T = 2.6; const cp = V(0, 4.6, L + 7.6), look = V(0, .6, 0);
+  E.sound.play({ style: 'afro', bpm: 104, vol: .6, bass: [55, 55, 73.4, 65.4] }); hud.cue('First to 7', useCam ? 'Stay in your spot. Swing when the ring closes' : 'Tap or swipe when the ring closes', 3); S.T = 3.2; const cp = V(0, 4.6, L + 7.6), look = V(0, .6, 0);
 
   function update(dt, inp) {
     S.t += dt; cheer = damp(cheer, .06, .9, dt); if ((crowdT += dt) > .05) { crowdT = 0; drawCrowd(S.t); } palms.update(S.t);
@@ -131,12 +131,14 @@ export function tennisGame({ hud, end, option = 0, cam: useCam }) {
       if (I.sw && left <= 0) { b.p.lerp(I.c, left > -.12 ? .6 : 0); me.stT = Math.max(me.stT, me.hitAt || .05); myHit(I.q, inp, I.sw); } else if (left < -.38) { S.inc = null; me.prep = null; if (b.bounces < 1) b.v.z = Math.max(b.v.z, 3); }
     }
     if (S.state === 'rally' && S.plan) { const pl = S.plan, l = pl.t - S.t0; if (pl.get) { if (l < .55 && !foe.prep && foe.stT > .5) { foe.prep = pl.stroke; } if (l <= .12 && foe.stT > .5) swing(foe, pl.stroke, .12); if (l <= 0) { b.p.lerp(pl.c, .5); S.plan = null; S.rally++; foeHit(false); } } else if (l < -.5 && b.bounces >= 1) point(!S.miss, S.miss); }
-    const home = V(0, 0, S.last === 'volley' && S.state === 'rally' ? 4.2 : S.state === 'wait' || S.state === 'serve' ? L + .55 : L + .2), mt = S.inc?.at ? V(clamp(S.inc.at.x, -6, 6), 0, S.inc.at.z) : home, ft = S.plan ? V(S.plan.c.x + (S.plan.stroke === 'forehand' ? .7 : -.6), 0, S.plan.c.z - .45) : V(0, 0, -L - .4); if (S.plan && !S.plan.get) ft.x = lerp(foe.p.x, ft.x, .55);
+    // She runs to the ball by herself, so you can stay in front of the camera. You do the swinging and the aiming.
+    const mt = S.inc?.at ? V(clamp(S.inc.at.x, -6, 6), 0, S.inc.at.z) : V(0, 0, S.last === 'volley' && S.state === 'rally' ? 4.2 : S.state === 'wait' || S.state === 'serve' ? L + .55 : L + .2);
+    const ft = S.plan ? V(S.plan.c.x + (S.plan.stroke === 'forehand' ? .7 : -.6), 0, S.plan.c.z - .45) : V(0, 0, -L - .4); if (S.plan && !S.plan.get) ft.x = lerp(foe.p.x, ft.x, .55);
     drive(me, mt, dt, S.inc?.at ? 8.5 : 5, inp.live); drive(foe, ft, dt, S.plan && !S.plan.get ? 4 : 8, null);
     ball.position.copy(b.p); hist.pop(); hist.unshift(b.p.clone()); hist.forEach((h, i) => { dm.position.copy(h); dm.rotation.set(0, 0, 0); dm.scale.setScalar(S.state === 'rally' ? 1 - i / TR : 0); dm.updateMatrix(); trail.setMatrixAt(i, dm.matrix); }); trail.instanceMatrix.needsUpdate = true; dust.update(dt, 2);
-    const show = S.inc?.c && !S.inc.sw && left < 1.1 && left > -.3; ring.visible = core.visible = !!show; if (show) { ring.position.copy(S.inc.c); core.position.copy(S.inc.c); ring.quaternion.copy(E.camera.quaternion); core.quaternion.copy(E.camera.quaternion); ring.scale.setScalar(.3 + Math.max(0, left) * 1.5); ringM.color.set(Math.abs(left) < LV.win * .5 ? '#4dff88' : '#ffd21f'); } spot.visible = !!S.inc && left > .2;
+    const show = S.inc?.c && !S.inc.sw && left < 1.1 && left > -.3; ring.visible = core.visible = !!show; if (show) { ring.position.copy(S.inc.c); core.position.copy(S.inc.c); ring.quaternion.copy(E.camera.quaternion); core.quaternion.copy(E.camera.quaternion); ring.scale.setScalar(.3 + Math.max(0, left) * 1.5); ringM.color.set(Math.abs(left) < LV.win * .5 ? '#4dff88' : '#ffd21f'); } spot.visible = false;
     // camera follows gently
-    const tall = E.camera.aspect < 1, cx = me.p.x * .55; cp.x = damp(cp.x, cx, 3, dt); cp.z = damp(cp.z, Math.min(L + 7.4, me.p.z + 6.6), 3, dt); cp.y = damp(cp.y, tall ? 5 : 4.3, 3, dt); E.camera.position.copy(cp); look.x = damp(look.x, me.p.x * .35 + b.p.x * .12, 3, dt); look.y = .1; look.z = damp(look.z, me.p.z - 9, 3, dt); E.camera.lookAt(look); E.setFov(tall ? 46 : 64); sun.follow(V(0, 0, 0));
+    const tall = E.camera.aspect < 1, cx = me.p.x * .82; cp.x = damp(cp.x, cx, 5, dt); cp.z = damp(cp.z, me.p.z + (tall ? 6.8 : 7.9), 8, dt); cp.y = damp(cp.y, tall ? 5 : 4.3, 3, dt); E.camera.position.copy(cp); look.x = damp(look.x, me.p.x * .8 + b.p.x * .05, 4, dt); look.y = .1; look.z = damp(look.z, me.p.z - 9, 6, dt); E.camera.lookAt(look); E.setFov(tall ? 46 : 64); sun.follow(V(0, 0, 0));
     hud.stats([['You', S.me], ['RUBIX Bot', S.foe], ['Rally', S.rally]]);
   }
   return { scene, update, S, me, foe };
